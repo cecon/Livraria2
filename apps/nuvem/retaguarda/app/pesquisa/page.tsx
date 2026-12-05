@@ -21,7 +21,6 @@ import { reais } from "@/utils/texto";
 // Pesquisa + Detalhes (US2) — paridade com o PDV: busca por código OU texto,
 // resultados em cards, detalhe com capa/estoque/extrato/ajuste.
 export default function PesquisaPage() {
-  const [livros, setLivros] = useState<Livro[]>([]);
   const [saldos, setSaldos] = useState<Map<string, number>>(new Map());
   const [porCodigo, setPorCodigo] = useState("");
   const [porTexto, setPorTexto] = useState("");
@@ -33,41 +32,41 @@ export default function PesquisaPage() {
 
   async function carregarBase() {
     const [ls, ss] = await Promise.all([listarLivros(), listarSaldos()]);
-    setLivros(ls);
     setSaldos(ss);
-    return ss;
+    return ls;
   }
   useEffect(() => {
     carregarBase().catch((error) => {
       if (error instanceof BrowserApiError && error.status === 401) return;
-      setError("Catálogo indisponível. Recarregue a página para tentar novamente.");
+      setError("Catálogo indisponível. Pesquise novamente para tentar atualizar.");
     }).finally(() => setLoading(false));
   }, []);
 
   const est = (l: Livro) => saldos.get(l.sync_uid) ?? 0;
 
-  function buscarCodigo() {
-    const cod = porCodigo.trim();
-    if (!cod) return;
-    const l = livros.find((x) => x.codigo === cod);
-    if (!l) return toast.error("Nenhum livro encontrado");
-    setResultados(null);
-    setDetalhe(l);
-  }
-
-  function buscarTexto() {
-    const termo = porTexto.trim().toLowerCase();
-    if (!termo) return;
-    const ls = livros.filter((x) => `${x.titulo} ${x.autor ?? ""}`.toLowerCase().includes(termo));
-    if (ls.length === 0) {
-      toast.error("Nenhum livro encontrado");
-      setResultados([]);
-    } else if (ls.length === 1) {
-      setDetalhe(ls[0]);
-      setResultados(null);
-    } else {
-      setResultados(ls.slice(0, 60));
-      setDetalhe(null);
+  async function buscar(tipo: "codigo" | "texto") {
+    const termo = (tipo === "codigo" ? porCodigo : porTexto).trim();
+    if (!termo || loading) return;
+    setLoading(true);
+    setError("");
+    try {
+      const livros = await carregarBase();
+      const encontrados = tipo === "codigo"
+        ? livros.filter((livro) => livro.codigo === termo)
+        : livros.filter((livro) => `${livro.titulo} ${livro.autor ?? ""}`.toLowerCase().includes(termo.toLowerCase()));
+      if (encontrados.length === 1) {
+        setDetalhe(encontrados[0]);
+        setResultados(null);
+      } else {
+        setDetalhe(null);
+        setResultados(encontrados.slice(0, 60));
+        if (encontrados.length === 0) toast.error("Nenhum livro encontrado");
+      }
+    } catch (error) {
+      if (error instanceof BrowserApiError && error.status === 401) return;
+      setError("Não foi possível atualizar o catálogo. Tente pesquisar novamente.");
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -130,15 +129,15 @@ export default function PesquisaPage() {
         <div>
           <Label htmlFor="pesquisa-codigo">Código de Barras</Label>
           <div className="mt-1 flex flex-col gap-2 sm:flex-row">
-            <Input disabled={loading || !!error} id="pesquisa-codigo" value={porCodigo} onChange={(e) => setPorCodigo(e.currentTarget.value)} onKeyDown={(e) => e.key === "Enter" && buscarCodigo()} className="h-9 font-mono" />
-            <Button disabled={loading || !!error} onClick={buscarCodigo} className="h-9">Pesquisar</Button>
+            <Input disabled={loading} id="pesquisa-codigo" value={porCodigo} onChange={(e) => setPorCodigo(e.currentTarget.value)} onKeyDown={(e) => e.key === "Enter" && buscar("codigo")} className="h-9 font-mono" />
+            <Button disabled={loading} onClick={() => buscar("codigo")} className="h-9">Pesquisar</Button>
           </div>
         </div>
         <div>
           <Label htmlFor="pesquisa-texto">Título ou Autor</Label>
           <div className="mt-1 flex flex-col gap-2 sm:flex-row">
-            <Input disabled={loading || !!error} id="pesquisa-texto" value={porTexto} onChange={(e) => setPorTexto(e.currentTarget.value)} onKeyDown={(e) => e.key === "Enter" && buscarTexto()} className="h-9" />
-            <Button disabled={loading || !!error} onClick={buscarTexto} className="h-9">Pesquisar</Button>
+            <Input disabled={loading} id="pesquisa-texto" value={porTexto} onChange={(e) => setPorTexto(e.currentTarget.value)} onKeyDown={(e) => e.key === "Enter" && buscar("texto")} className="h-9" />
+            <Button disabled={loading} onClick={() => buscar("texto")} className="h-9">Pesquisar</Button>
           </div>
         </div>
       </div>
