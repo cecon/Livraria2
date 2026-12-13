@@ -216,6 +216,7 @@ test("venda atomica e idempotente com triggers reais", { timeout: 90000 }, async
         });
       });
     }
+    await require("./sales-change.cjs")(t, db, base, firstDevice.accessToken, adminToken, sale);
     await require("./pdv-products.cjs")(t, db, base, adminToken, firstDevice.accessToken);
     await require("./images.cjs")(t, db, base, adminToken, firstDevice.accessToken);
     await require("./admin-catalog.cjs")(t, db, base, adminToken, firstDevice.accessToken, run);

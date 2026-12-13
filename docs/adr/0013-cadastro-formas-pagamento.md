@@ -44,6 +44,18 @@ runtime** (memória do projeto), então checagens de integridade precisam ser ex
 - Comparação exata de nomes: permitiria "credito"/"Crédito" ativas simultâneas.
 
 ## Consequências
+
+### Recebimento bruto e troco (correcao de 13/12/2026)
+
+`pagamento_pedido.valor_centavos` e o contrato de sincronizacao preservam o valor
+bruto recebido. Troco = soma dos recebimentos menos total da venda, quando positivo;
+somente a forma com chave `dinheiro` pode cobrir esse valor. A API aceita tambem
+os snapshots pendentes nesse formato, valida itens e cobertura do troco e preserva
+o hash do recibo para reenvios idempotentes. Relatorios e fechamento somam valores
+liquidos por venda: dinheiro recebido menos troco, demais formas sem desconto.
+Sangria considera esse mesmo saldo fisico. Nenhuma migration ou reescrita dos
+recebimentos historicos e necessaria; fechamentos ja registrados sao preservados.
+
 - **Positivas**: usuário autônomo para gerir formas; histórico financeiro preservado e verificado por Σ;
   relatórios dinâmicos (total geral = Σ formas); troco e legado imunes a renomeação.
 - **Custos**: refatoração ampla (domínio → persistência → comandos → UI → importador); DTOs de relatório

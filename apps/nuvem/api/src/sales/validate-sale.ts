@@ -43,7 +43,7 @@ export function validateSale(value: unknown): SaleV1 {
   const total = integer(body.totalCentavos);
   const itemTotal = itens.reduce((sum, i) => sum + BigInt(i.precoCentavos) * BigInt(i.quantidade), 0n);
   const paid = pagamentos.reduce((sum, p) => sum + BigInt(p.valorCentavos), 0n);
-  if (itemTotal !== BigInt(total) || paid !== BigInt(total)) {
+  if (itemTotal !== BigInt(total) || paid < BigInt(total) || paid > BigInt(Number.MAX_SAFE_INTEGER)) {
     throw new BadRequestException("Total de itens e pagamentos nao confere");
   }
   return {
