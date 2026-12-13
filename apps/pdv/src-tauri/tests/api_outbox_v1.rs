@@ -22,6 +22,27 @@ async fn fixture() -> SeaApiReplica {
 }
 
 #[tokio::test]
+async fn venda_com_troco_preserva_snapshot_bruto_ate_confirmacao() {
+    let local = fixture().await;
+    for sql in [
+        "UPDATE forma_pagamento SET chave='dinheiro' WHERE chave='pix'",
+        "UPDATE pagamento_pedido SET valor_centavos=10000 WHERE pedido_numero=6535",
+    ] {
+        local.db.execute(Statement::from_string(local.db.get_database_backend(), sql)).await.unwrap();
+    }
+    local.preparar_envios().await.unwrap();
+    let first = local.envios().await.unwrap().remove(0);
+    assert_eq!(first.corpo["totalCentavos"], 6200);
+    assert_eq!(first.corpo["pagamentos"][0]["valorCentavos"], 10000);
+    local.preparar_envios().await.unwrap();
+    let retry = local.envios().await.unwrap().remove(0);
+    assert_eq!(first.corpo, retry.corpo);
+    local.confirmar_envio(&retry, &json!({"estoqueStatus":"incorporada"})).await.unwrap();
+    local.preparar_envios().await.unwrap();
+    assert!(local.envios().await.unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn offline_repeticao_preserva_payload_uids_e_preco_da_venda() {
     let local = fixture().await;
     local.preparar_envios().await.unwrap();

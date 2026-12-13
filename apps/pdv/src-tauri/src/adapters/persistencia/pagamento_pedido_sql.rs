@@ -5,6 +5,13 @@ use crate::application::ports::RecebimentoRelatorio;
 use crate::domain::pedido::Pagamentos;
 use sea_orm::{ConnectionTrait, DbErr, Statement};
 
+/// Valor liquido por forma, sem alterar o recebimento bruto nem o snapshot de sync.
+/// Requer aliases pp (pagamento), p (pedido) e f (forma).
+pub const VALOR_LIQUIDO: &str = "pp.valor_centavos - CASE WHEN f.chave='dinheiro' THEN
+    MAX(0, (SELECT COALESCE(SUM(recebido.valor_centavos),0) FROM pagamento_pedido recebido
+      WHERE recebido.pedido_numero=p.numero) - p.total_centavos)
+    ELSE 0 END";
+
 /// Grava as linhas de recebimento de um pedido (esparso: só valor > 0).
 pub async fn inserir(
     c: &impl ConnectionTrait,
@@ -36,11 +43,12 @@ pub async fn por_pedido(
     let rows = c
         .query_all(Statement::from_sql_and_values(
             c.get_database_backend(),
-            "SELECT pp.forma_id, f.chave, f.rotulo, pp.valor_centavos
+            format!("SELECT pp.forma_id, f.chave, f.rotulo, ({VALOR_LIQUIDO}) AS valor_centavos
              FROM pagamento_pedido pp
              JOIN forma_pagamento f ON f.id = pp.forma_id
+             JOIN pedido p ON p.numero = pp.pedido_numero
              WHERE pp.pedido_numero = ?
-             ORDER BY f.ordem, f.id",
+             ORDER BY f.ordem, f.id"),
             [pedido_numero.into()],
         ))
         .await?;

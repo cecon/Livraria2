@@ -57,14 +57,17 @@ export class ReportsService {
         total_centavos: true, item_pedido: { where: { excluido_em: null },
           select: { titulo: true, qtd: true, preco_centavos: true, livro: { select: { capaUid: true } } } },
         pagamento_pedido: { where: { excluido_em: null }, select: {
-          valor_centavos: true, forma_pagamento: { select: { rotulo: true } } } } } });
+          valor_centavos: true, forma_pagamento: { select: { rotulo: true, chave: true } } } } } });
     const forms = new Map<string, bigint>();
     const orders = rows.map(row => {
+      const received = row.pagamento_pedido.reduce((sum, p) => sum + p.valor_centavos, 0n);
+      const change = received > row.total_centavos ? received - row.total_centavos : 0n;
       const payments = row.pagamento_pedido.map(payment => {
+        const net = payment.valor_centavos - (payment.forma_pagamento.chave === "dinheiro" ? change : 0n);
         if (!row.cancelado) forms.set(payment.forma_pagamento.rotulo,
-          (forms.get(payment.forma_pagamento.rotulo) ?? 0n) + payment.valor_centavos);
+          (forms.get(payment.forma_pagamento.rotulo) ?? 0n) + net);
         return { rotulo: payment.forma_pagamento.rotulo,
-          valorCentavos: integer(payment.valor_centavos, "Recebimento") };
+          valorCentavos: integer(net, "Recebimento") };
       });
       return { numero: integer(row.numero, "Numero"), cliente: row.cliente, cancelado: row.cancelado,
         totalCentavos: integer(row.total_centavos, "Total"), recebimentos: payments,

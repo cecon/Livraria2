@@ -1,4 +1,4 @@
-import { ConflictException, Inject, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { createHash } from "node:crypto";
 import { PrismaService } from "../database/prisma.service";
 import { SaleV1 } from "./sale.contract";
@@ -33,6 +33,19 @@ export class SalesService {
         select: { pdv_uid: true, operador_uid: true } });
       if (!shift || shift.pdv_uid !== pdv || shift.operador_uid !== sale.operadorUid) {
         throw new ConflictException("Turno ou operador nao pertencem a esta maquina");
+      }
+      // Recebimentos sao brutos; somente dinheiro pode financiar o troco.
+      const paid = sale.pagamentos.reduce((sum, p) => sum + BigInt(p.valorCentavos), 0n);
+      const change = paid - BigInt(sale.totalCentavos);
+      if (change > 0n) {
+        const cashForms = await tx.forma_pagamento.findMany({
+          where: { chave: "dinheiro", sync_uid: { in: sale.pagamentos.map(p => p.formaUid) } },
+          select: { sync_uid: true },
+        });
+        const cashIds = new Set(cashForms.map(f => f.sync_uid));
+        const cash = sale.pagamentos.filter(p => cashIds.has(p.formaUid))
+          .reduce((sum, p) => sum + BigInt(p.valorCentavos), 0n);
+        if (change > cash) throw new BadRequestException("Troco so pode sair do dinheiro recebido");
       }
       // Keep rascunho until all children exist: legacy triggers cannot incorporate partial items.
       await tx.pedido.create({ data: {

@@ -6,6 +6,7 @@ use crate::application::ports_turno::{DadosFechamento, MovimentoCaixaInfo, Turno
 use crate::domain::dinheiro::Dinheiro;
 use crate::domain::pedido::Recebimento;
 use crate::machine_config::MachineConfig;
+use super::pagamento_pedido_sql::VALOR_LIQUIDO;
 use async_trait::async_trait;
 use chrono::Local;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbErr, Statement, TransactionTrait};
@@ -130,9 +131,10 @@ impl TurnoRepo for SeaTurnoRepo {
             .db
             .query_all(Statement::from_sql_and_values(
                 backend,
-                "SELECT pp.forma_id AS forma_id, pp.valor_centavos AS valor FROM pagamento_pedido pp \
+                format!("SELECT pp.forma_id AS forma_id, ({VALOR_LIQUIDO}) AS valor FROM pagamento_pedido pp \
                  JOIN pedido p ON p.numero = pp.pedido_numero \
-                 WHERE p.turno_uid = ? AND p.cancelado = 0",
+                 JOIN forma_pagamento f ON f.id = pp.forma_id \
+                 WHERE p.turno_uid = ? AND p.cancelado = 0"),
                 [turno_uid.into()],
             ))
             .await
@@ -170,14 +172,14 @@ impl TurnoRepo for SeaTurnoRepo {
         let tx = self.db.begin().await.map_err(erro)?;
         let backend = tx.get_database_backend();
         let row = tx.query_one(Statement::from_sql_and_values(backend,
-            "SELECT t.caixa_inicial_centavos
-              + COALESCE((SELECT SUM(pp.valor_centavos) FROM pagamento_pedido pp
+            format!("SELECT t.caixa_inicial_centavos
+              + COALESCE((SELECT SUM({VALOR_LIQUIDO}) FROM pagamento_pedido pp
                   JOIN pedido p ON p.numero=pp.pedido_numero
                   JOIN forma_pagamento f ON f.id=pp.forma_id
                   WHERE p.turno_uid=t.sync_uid AND p.cancelado=0 AND f.chave='dinheiro'), 0)
               + COALESCE((SELECT SUM(CASE WHEN m.tipo='suprimento' THEN m.valor_centavos ELSE -m.valor_centavos END)
                   FROM caixa_movimento m WHERE m.turno_uid=t.sync_uid), 0) AS saldo
-             FROM turno_operacao t WHERE t.sync_uid=? AND t.operador=? AND t.status='aberto' AND t.excluido_em IS NULL",
+             FROM turno_operacao t WHERE t.sync_uid=? AND t.operador=? AND t.status='aberto' AND t.excluido_em IS NULL"),
             [turno_uid.into(), operador.into()])).await.map_err(erro)?;
         let saldo = row.ok_or_else(|| RepoErro::Persistencia("turno aberto do operador nao encontrado".into()))?
             .try_get::<i64>("", "saldo").map_err(erro)?;
