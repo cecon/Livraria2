@@ -296,6 +296,48 @@ test("autenticacao, identidade e protocolo de catalogo em PostgreSQL isolado", {
         from public.nuvem_catalogo_evento where produto->>'codigo' in ('A','B') order by sequencia`;
       assert.deepEqual(events.map(e => e.codigo), ["A", "B"]);
     });
+    await t.test("prazo do PDV acompanha o uso autenticado e preserva a revogacao", async () => {
+      const body = { pdvUid: deviceUid, refreshToken };
+      const expiry = async () => (await db.$queryRaw`
+        select refresh_expira_em as prazo from public.nuvem_pdv where uid=${deviceUid}::uuid`)[0].prazo.getTime();
+      await db.$executeRaw`update public.nuvem_pdv set refresh_expira_em=now()+interval '1 hour'
+        where uid=${deviceUid}::uuid`;
+      const before = await expiry();
+      const bad = (refreshToken[0] === "a" ? "b" : "a") + refreshToken.slice(1);
+      assert.equal((await request("/pdv/renovar", null, { ...body, refreshToken: bad })).status, 401);
+      assert.equal(await expiry(), before);
+      assert.equal((await request("/pdv/renovar", null, body)).status, 201);
+      assert.ok(await expiry() > before + 89 * 86400000);
+      await db.$executeRaw`update public.nuvem_pdv set refresh_expira_em=now()-interval '1 hour'
+        where uid=${deviceUid}::uuid`;
+      const expired = await expiry();
+      assert.equal((await request("/pdv/renovar", null, body)).status, 401);
+      assert.equal(await expiry(), expired);
+      await db.$executeRaw`update public.nuvem_pdv set refresh_expira_em=now()+interval '90 days'
+        where uid=${deviceUid}::uuid`;
+    });
+    await t.test("recuperacao pontual so alcança um caixa ativo e inequivoco", async () => {
+      const repair = fs.readFileSync(path.resolve(__dirname, "../../migrations/0026_prazo_credencial_pdv.sql"), "utf8")
+        .replaceAll("now()", "timestamptz '2026-12-27 13:00:00+00'");
+      const ids = [randomUUID(), randomUUID()];
+      for (const id of ids) {
+        await db.$executeRaw`insert into public.nuvem_pdv
+          (uid,nome,usuario_uid,refresh_hash,confirmado_em,refresh_expira_em)
+          values (${id}::uuid,'Teste de recuperacao',${operatorUid}::uuid,'fixture',
+            '2026-12-22 01:14:00+00','2026-12-25 12:00:00+00')`;
+      }
+      try {
+        assert.equal(await db.$executeRawUnsafe(repair), 0);
+        await db.$executeRaw`update public.nuvem_pdv set ativo=false where uid=${ids[1]}::uuid`;
+        assert.equal(await db.$executeRawUnsafe(repair), 1);
+        assert.equal(await db.$executeRawUnsafe(repair), 0);
+        const fixed = await db.$queryRaw`select uid::text as uid from public.nuvem_pdv
+          where refresh_hash='fixture' and refresh_expira_em=confirmado_em+interval '90 days'`;
+        assert.deepEqual(fixed, [{ uid: ids[0] }]);
+      } finally {
+        for (const id of ids) await db.$executeRaw`delete from public.nuvem_pdv where uid=${id}::uuid`;
+      }
+    });
     await t.test("token de dispositivo vinculado e revogavel", async () => {
       assert.equal((await request("/auth/pdv/renovar", null, { pdvUid: deviceUid, refreshToken: "errado" })).status, 401);
       const renewed = await request("/auth/pdv/renovar", null, { pdvUid: deviceUid, refreshToken });

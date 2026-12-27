@@ -58,11 +58,14 @@ export class AuthService {
     }
     const hash = refreshHash(credential);
     const rows = await this.db.$queryRaw<{ versao: number }[]>`
-      select d.versao_token as versao from public.nuvem_pdv d
-      join public.usuario u on u.sync_uid = d.usuario_uid
-      where d.uid = ${uid}::uuid and d.ativo and d.refresh_hash = ${hash}
-      and d.refresh_expira_em > now() and u.ativo and u.excluido_em is null
-      and u.perfil in ('admin','operador')`;
+      update public.nuvem_pdv d
+      set refresh_expira_em = greatest(d.refresh_expira_em, now() + interval '90 days')
+      from public.usuario u
+      where u.sync_uid = d.usuario_uid
+        and d.uid = ${uid}::uuid and d.ativo and d.refresh_hash = ${hash}
+        and d.refresh_expira_em > now() and u.ativo and u.excluido_em is null
+        and u.perfil in ('admin','operador')
+      returning d.versao_token as versao`;
     if (!rows[0]) throw new UnauthorizedException();
     return this.deviceToken(uid, rows[0].versao);
   }
